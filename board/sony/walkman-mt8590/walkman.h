@@ -57,4 +57,11 @@ int walkman_boot_kernel(const char *part);
 
 void walkman_emmc_reset(void);
 
+/*
+ * The kernel's frame buffer reservation at the top of RAM (see boot.c).
+ * U-Boot relocates below it, so the whole reservation is free for the
+ * boot logo hand-over.
+ */
+#define KERNEL_FB_SIZE		0x600000
+
 #endif

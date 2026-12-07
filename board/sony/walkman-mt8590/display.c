@@ -17,6 +17,7 @@
 #include <cpu_func.h>
 #include <dm.h>
 #include <video.h>
+#include <asm/global_data.h>
 #include "../../../arch/arm/mach-mediatek/mt7623/preloader.h"
 #include <linux/delay.h>
 #include <linux/errno.h>
@@ -29,6 +30,8 @@
 #include <vsprintf.h>
 
 #include "walkman.h"
+
+DECLARE_GLOBAL_DATA_PTR;
 
 /* Clocks and power */
 #define TOPCKGEN_CLK_CFG0	0x10000040	/* mm_sel [26:24], pdn bit 31 */
@@ -1091,12 +1094,15 @@ void walkman_display_handover(ulong kernel_fb, ulong kernel_fb_size,
 	 * switches layers).
 	 */
 	/*
-	 * U-Boot itself (code, heap, stack, its frame buffer) sits at the top
-	 * of RAM, inside the reservation: only memory below the stack (minus
-	 * a margin) is free to write.
+	 * U-Boot itself (code, heap, stack, its frame buffer) sits below the
+	 * reservation (board_get_usable_ram_top). Should it overlap (a larger
+	 * walkman_fb_size), only memory below the stack, minus a margin, is
+	 * free to write.
 	 */
 	asm volatile("mov %0, sp" : "=r"(sp));
-	limit = min(kernel_fb + kernel_fb_size, (sp - SZ_64K) & ~0xfffUL);
+	limit = kernel_fb + kernel_fb_size;
+	if (gd->ram_top > kernel_fb)
+		limit = min(limit, (sp - SZ_64K) & ~0xfffUL);
 	if (display_fb && kernel_fb && kernel_fb + page <= limit) {
 		/* the boot logo if given (its first LCD_H rows), else the screen */
 		memmove((void *)kernel_fb, (void *)(logo ?: display_fb), page);

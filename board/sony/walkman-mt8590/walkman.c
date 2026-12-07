@@ -221,6 +221,17 @@ int board_early_init_f(void)
 	return 0;
 }
 
+/*
+ * U-Boot (code, heap, stack, its own frame buffer) goes below the kernel's
+ * frame buffer reservation: the boot logo is copied to the start of it
+ * before the kernel starts, and a heap big enough for sparse fastboot
+ * writes would not fit inside it next to U-Boot.
+ */
+phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+{
+	return gd->ram_base + gd->ram_size - KERNEL_FB_SIZE;
+}
+
 int board_init(void)
 {
 	gd->bd->bi_boot_params = CFG_SYS_SDRAM_BASE + 0x100;

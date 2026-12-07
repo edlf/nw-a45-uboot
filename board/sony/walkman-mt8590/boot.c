@@ -93,9 +93,8 @@ static const struct {
  * 480x800x4 pages, the assertion layer and a working buffer, rounded up
  * to 1 MiB): 6 MiB below the end of the 483 MiB the preloader reports,
  * where the stock LK's frame buffer starts too (0x9dd00000).
- * walkman_fb_size overrides it.
+ * walkman_fb_size overrides it. KERNEL_FB_SIZE is in walkman.h.
  */
-#define KERNEL_FB_SIZE		0x600000
 
 struct tag_boot {
 	u32 bootmode;
