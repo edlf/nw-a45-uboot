@@ -508,6 +508,7 @@ int walkman_boot_kernel(const char *name)
 		walkman_display_handover(kernel_fb_base(), kernel_fb_size(),
 					 walkman_logo_load(desc));
 
+	walkman_emmc_reset();
 	walkman_lk_pin_state();
 	walkman_early_compare();
 	entry = (void *)KERNEL_ADDR;

@@ -8,6 +8,7 @@
  */
 
 #include <command.h>
+#include <env.h>
 #include <console.h>
 #include <cpu_func.h>
 #include <init.h>
@@ -118,6 +119,8 @@ static const struct {
 	{ "SPMPCM", 0x10006600, 0x200 },
 	{ "TOPRGU", 0x10007000, 0x80 },
 	{ "APMIX", 0x10209000, 0x300 },
+	/* eMMC host: the kernel keeps some of its timing settings */
+	{ "MSDC3", 0x112c0000, 0x260 },
 };
 
 #define PWRAP_WACS2_CMD		0x1000d09c
@@ -178,6 +181,30 @@ void walkman_early_compare(void)
 			       reg, *d, v);
 	}
 	printf("ubchg: %d words changed by U-Boot\n", n);
+}
+
+/*
+ * Hardware reset of the eMMC card (RST_n, through the host's EMMC_IOCON
+ * BOOTRST, as the vendor kernel pulses it): the card leaves the state U-Boot
+ * put it in and starts as after power-on. The card has RST_n enabled.
+ * walkman_emmc_reset=0 skips it.
+ */
+#define MSDC3_CFG		0x112c0000
+#define  MSDC_CFG_CKPDN		BIT(1)
+#define MSDC3_EMMC_IOCON	0x112c007c
+#define  EMMC_IOCON_BOOTRST	BIT(0)
+
+void walkman_emmc_reset(void)
+{
+	if (env_get_yesno("walkman_emmc_reset") == 0)
+		return;
+	setbits_le32(MSDC3_CFG, MSDC_CFG_CKPDN);	/* clock on */
+	setbits_le32(MSDC3_EMMC_IOCON, EMMC_IOCON_BOOTRST);
+	mdelay(1);
+	clrbits_le32(MSDC3_EMMC_IOCON, EMMC_IOCON_BOOTRST);
+	mdelay(1);
+	clrbits_le32(MSDC3_CFG, MSDC_CFG_CKPDN);
+	printf("msdc: eMMC card reset through RST_n\n");
 }
 
 int board_early_init_f(void)
@@ -247,7 +274,7 @@ static void ramconsole_report(void)
 {
 	const u8 *b = (const u8 *)RAMCON_BASE;
 	const u32 *w = (const u32 *)RAMCON_BASE;
-	char line[81];
+	char line[49];	/* "ramcon| " + 48 fits a fastboot INFO line */
 	int i, n = 0;
 
 	if (w[0] != RAMCON_SIG) {

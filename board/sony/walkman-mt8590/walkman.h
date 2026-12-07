@@ -55,4 +55,6 @@ u32 walkman_keys(void);
 
 int walkman_boot_kernel(const char *part);
 
+void walkman_emmc_reset(void);
+
 #endif

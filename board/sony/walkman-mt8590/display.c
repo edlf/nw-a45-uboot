@@ -994,6 +994,7 @@ start:
 	printf("%s: LK %u bytes, starting it\n", argv[0], size);
 	walkman_display_off();
 
+	walkman_emmc_reset();
 	memcpy(preloader_param, ba, 0x100);
 	cleanup_before_linux();
 	asm volatile("mov r4, %0\n"
