@@ -4,6 +4,7 @@ config SYS_SOC
 	default "mediatek"
 
 config SYS_VENDOR
+	default "sony" if TARGET_MT8590
 	default "mediatek"
 
 choice
@@ -28,6 +29,14 @@ config TARGET_MT7623
 	  video interfaces supporting HDMI and MIPI, and video codec support.
 	  Peripherals include Gigabit Ethernet, switch, USB3.0 and OTG, PCIe,
 	  I2S, PCM, S/PDIF, UART, SPI, I2C, IR TX/RX, and PWM.
+
+config TARGET_MT8590
+	bool "MediaTek MT8590 SoC"
+	select CPU_V7A
+	help
+	  The MediaTek MT8590 is a quad-core Cortex-A7 SoC from the same
+	  family as the MT7623 and MT8127, used in Sony Walkman players.
+	  U-Boot runs in place of LK and is started by the stock preloader.
 
 config TARGET_MT7629
 	bool "MediaTek MT7629 SoC"
@@ -189,6 +198,7 @@ config SYS_BOARD
 	string "Board name"
 	default "mt7622" if TARGET_MT7622
 	default "mt7623" if TARGET_MT7623
+	default "walkman-mt8590" if TARGET_MT8590
 	default "mt7629" if TARGET_MT7629
 	default "mt7981" if TARGET_MT7981
 	default "mt7986" if TARGET_MT7986
@@ -206,6 +216,7 @@ config SYS_BOARD
 
 config SYS_CONFIG_NAME
 	default "mt7623" if TARGET_MT7623
+	default "mt8590" if TARGET_MT8590
 	default "mt7629" if TARGET_MT7629
 	default "mt7981" if TARGET_MT7981
 	default "mt7986" if TARGET_MT7986
@@ -280,5 +291,7 @@ config MTK_TZ_MOVABLE
 	select ARCH_MISC_INIT
 	select OF_SYSTEM_SETUP
 	bool
+
+source "board/sony/walkman-mt8590/Kconfig"
 
 endif

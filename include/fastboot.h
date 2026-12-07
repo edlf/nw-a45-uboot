@@ -56,6 +56,8 @@ enum {
 	FASTBOOT_COMMAND_FLASHING_LOCK,
 	FASTBOOT_COMMAND_FLASHING_UNLOCK,
 	FASTBOOT_COMMAND_FLASHING_GET_UNLOCK_ABILITY,
+	FASTBOOT_COMMAND_FETCH,
+	FASTBOOT_COMMAND_OEM_PARTITIONS,
 	FASTBOOT_COMMAND_COUNT
 };
 
@@ -186,6 +188,28 @@ int fastboot_handle_command(char *cmd_string, char *response);
  * Return: Number of bytes left in the current download
  */
 u32 fastboot_data_remaining(void);
+
+/**
+ * fastboot_upload_next() - next piece of the current upload (fetch)
+ *
+ * @max: Largest piece the caller can send
+ * @len: Set to the size of the piece
+ * Return: Pointer to the data, or NULL when the upload is complete
+ */
+const void *fastboot_upload_next(u32 max, u32 *len);
+
+/**
+ * fastboot_oem_partition_line() - one line of "oem partitions"
+ *
+ * Boards with their own partition names override this; the default lists
+ * the partitions of the fastboot flash device.
+ *
+ * @index: Line number, from 0
+ * @buf: Line buffer
+ * @len: Size of @buf
+ * Return: 0, or -ENOENT after the last line
+ */
+int fastboot_oem_partition_line(int index, char *buf, size_t len);
 
 /**
  * fastboot_data_download() - Copy image data to fastboot_buf_addr.

@@ -42,6 +42,11 @@ static u32 fastboot_bytes_received;
  */
 static u32 fastboot_bytes_expected;
 
+/**
+ * oem_partitions_index - next line of the "oem partitions" listing
+ */
+static int oem_partitions_index;
+
 static void okay(char *, char *);
 static void boot_image(char *, char *);
 static void getvar(char *, char *);
@@ -56,6 +61,8 @@ static void oem_partconf(char *, char *);
 static void oem_bootbus(char *, char *);
 static void oem_console(char *, char *);
 static void oem_board(char *, char *);
+static void oem_partitions(char *, char *);
+static void fetch(char *, char *);
 static void run_ucmd(char *, char *);
 static void run_acmd(char *, char *);
 #if CONFIG_IS_ENABLED(FASTBOOT_CMD_FLASHING)
@@ -210,6 +217,15 @@ static const struct fastboot_command commands[FASTBOOT_COMMAND_COUNT] = {
 					      (flashing_get_unlock_ability),
 					      (NULL))
 	},
+	[FASTBOOT_COMMAND_FETCH] = {
+		.command = "fetch",
+		.dispatch = CONFIG_IS_ENABLED(FASTBOOT_CMD_FETCH, (fetch), (NULL))
+	},
+	[FASTBOOT_COMMAND_OEM_PARTITIONS] = {
+		.command = "oem partitions",
+		.dispatch = CONFIG_IS_ENABLED(FASTBOOT_CMD_OEM_PARTITIONS,
+					      (oem_partitions), (NULL))
+	},
 };
 #endif
 
@@ -255,6 +271,18 @@ void fastboot_multiresponse(int cmd, char *response)
 	case FASTBOOT_COMMAND_GETVAR:
 		fastboot_getvar_all(response);
 		break;
+	case FASTBOOT_COMMAND_OEM_PARTITIONS:
+		if (CONFIG_IS_ENABLED(FASTBOOT_CMD_OEM_PARTITIONS)) {
+			char buf[FASTBOOT_RESPONSE_LEN - 4];
+
+			if (fastboot_oem_partition_line(oem_partitions_index++,
+							buf, sizeof(buf)))
+				fastboot_okay(NULL, response);
+			else
+				fastboot_response("INFO", response, "%s", buf);
+			break;
+		}
+		fallthrough;
 	case FASTBOOT_COMMAND_OEM_CONSOLE:
 		if (CONFIG_IS_ENABLED(FASTBOOT_CMD_OEM_CONSOLE)) {
 			char buf[FASTBOOT_RESPONSE_LEN] = { 0 };
@@ -361,6 +389,27 @@ static void download(char *cmd_parameter, char *response)
 u32 fastboot_data_remaining(void)
 {
 	return fastboot_bytes_expected - fastboot_bytes_received;
+}
+
+/*
+ * Fetch upload: the data is in the buffer, the USB function sends it in
+ * pieces after the DATA response
+ */
+static u32 upload_size, upload_sent;
+
+const void *fastboot_upload_next(u32 max, u32 *len)
+{
+	const void *data;
+
+	if (upload_sent >= upload_size) {
+		upload_size = 0;
+		upload_sent = 0;
+		return NULL;
+	}
+	*len = min(max, upload_size - upload_sent);
+	data = fastboot_buf_addr + upload_sent;
+	upload_sent += *len;
+	return data;
 }
 
 /**
@@ -714,6 +763,96 @@ static void __maybe_unused oem_console(char *cmd_parameter, char *response)
 		fastboot_fail("Empty console", response);
 	else
 		fastboot_response(FASTBOOT_MULTIRESPONSE_START, response, NULL);
+}
+
+/**
+ * fastboot_oem_partition_line() - default "oem partitions" line: the
+ * partitions of the fastboot flash device, numbered, with their names
+ *
+ * @index: Line number, from 0
+ * @buf: Line buffer
+ * @len: Size of @buf
+ * Return: 0, or -ENOENT after the last line
+ */
+int __weak fastboot_oem_partition_line(int index, char *buf, size_t len)
+{
+	static int part;
+	struct disk_partition info;
+	struct blk_desc *desc;
+
+	desc = blk_get_dev("mmc", CONFIG_VAL(FASTBOOT_FLASH_MMC_DEV));
+	if (!desc)
+		return -ENOENT;
+	if (!index) {
+		part = 0;
+		snprintf(buf, len, "num name start blocks");
+		return 0;
+	}
+	while (++part <= MAX_SEARCH_PARTITIONS) {
+		if (part_get_info(desc, part, &info))
+			continue;
+		snprintf(buf, len, "%d %s 0x" LBAF " 0x" LBAF, part, info.name,
+			 info.start, info.size);
+		return 0;
+	}
+	return -ENOENT;
+}
+
+/**
+ * oem_partitions() - Execute the OEM partitions command: the lines follow
+ * as INFO responses
+ *
+ * @cmd_parameter: Pointer to command parameter
+ * @response: Pointer to fastboot response buffer
+ */
+static void __maybe_unused oem_partitions(char *cmd_parameter,
+					  char *response)
+{
+	oem_partitions_index = 0;
+	fastboot_response(FASTBOOT_MULTIRESPONSE_START, response, NULL);
+}
+
+/**
+ * fetch() - Execute the fetch command: read a partition, or the part
+ * "<partition>[:<offset>[:<size>]]" names, into the buffer and send it
+ *
+ * @cmd_parameter: Pointer to command parameter
+ * @response: Pointer to fastboot response buffer
+ */
+static void __maybe_unused fetch(char *cmd_parameter, char *response)
+{
+	char *part, *arg;
+	u64 offset = 0, size = 0;
+	u32 len;
+
+	if (flashing_refuse_if_locked(response))
+		return;
+
+	part = strsep(&cmd_parameter, ":");
+	arg = strsep(&cmd_parameter, ":");
+	if (arg)
+		offset = simple_strtoull(arg, NULL, 0);
+	arg = strsep(&cmd_parameter, ":");
+	if (arg) {
+		size = simple_strtoull(arg, NULL, 0);
+		if (!size) {
+			fastboot_fail("invalid size", response);
+			return;
+		}
+	}
+	if (size > fastboot_buf_size) {
+		fastboot_fail("larger than max-fetch-size", response);
+		return;
+	}
+
+	len = size;
+	if (fastboot_mmc_read(part, fastboot_buf_addr, offset, &len,
+			      fastboot_buf_size, response))
+		return;
+
+	upload_size = len;
+	upload_sent = 0;
+	fastboot_response("DATA", response, "%08x", len);
 }
 
 /**

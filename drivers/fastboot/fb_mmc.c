@@ -529,3 +529,41 @@ void fastboot_mmc_erase(const char *cmd, char *response)
 	/* Align blocks to erase group size to avoid erasing other partitions */
 	fastboot_block_raw_erase(dev_desc, &info, cmd, mmc->erase_grp_size, response);
 }
+
+int fastboot_mmc_read(const char *cmd, void *buffer, u64 offset, u32 *size,
+		      u32 max, char *response)
+{
+	struct blk_desc *dev_desc;
+	struct disk_partition info;
+	u64 part_bytes, start = offset;
+	lbaint_t blks;
+	int ret;
+
+	ret = fastboot_mmc_get_part_info(cmd, &dev_desc, &info, response);
+	if (ret < 0)
+		return ret;
+
+	part_bytes = (u64)info.size * info.blksz;
+	if (do_div(start, info.blksz) || offset >= part_bytes) {
+		fastboot_fail("invalid offset", response);
+		return -EINVAL;
+	}
+	if (!*size)
+		*size = min_t(u64, part_bytes - offset, U32_MAX);
+	if (*size > part_bytes - offset) {
+		fastboot_fail("read past the partition end", response);
+		return -EINVAL;
+	}
+	if (ALIGN(*size, info.blksz) > max) {
+		fastboot_fail("larger than max-fetch-size", response);
+		return -EFBIG;
+	}
+
+	blks = DIV_ROUND_UP(*size, info.blksz);
+	if (blk_dread(dev_desc, info.start + start, blks,
+		      buffer) != blks) {
+		fastboot_fail("read error", response);
+		return -EIO;
+	}
+	return 0;
+}

@@ -27,6 +27,7 @@
 
 struct mtk_musb_config {
 	struct musb_hdrc_config *config;
+	ulong phy_base;
 };
 
 struct mtk_musb_glue {
@@ -43,7 +44,9 @@ struct mtk_musb_glue {
 /******************************************************************************
  * phy settings
  ******************************************************************************/
-#define USB20_PHY_BASE			0x11110800
+/* Set at probe from the SoC config: 0x11110800 on MT8518 */
+static ulong usb20_phy_base = 0x11110800;
+#define USB20_PHY_BASE			usb20_phy_base
 #define USBPHY_READ8(offset)	 \
 	readb((void *)(USB20_PHY_BASE + (offset)))
 #define USBPHY_WRITE8(offset, value)	\
@@ -332,18 +335,19 @@ static int musb_usb_probe(struct udevice *dev)
 	glue->cfg = (struct mtk_musb_config *)dev_get_driver_data(dev);
 	if (!glue->cfg)
 		return -EINVAL;
+	usb20_phy_base = glue->cfg->phy_base;
 
-	ret = clk_get_by_name(dev, "usbpll", &glue->usbpllclk);
+	ret = clk_get_by_name_optional(dev, "usbpll", &glue->usbpllclk);
 	if (ret) {
 		dev_err(dev, "failed to get usbpll clock\n");
 		return ret;
 	}
-	ret = clk_get_by_name(dev, "usbmcu", &glue->usbmcuclk);
+	ret = clk_get_by_name_optional(dev, "usbmcu", &glue->usbmcuclk);
 	if (ret) {
 		dev_err(dev, "failed to get usbmcu clock\n");
 		return ret;
 	}
-	ret = clk_get_by_name(dev, "usb", &glue->usbclk);
+	ret = clk_get_by_name_optional(dev, "usb", &glue->usbclk);
 	if (ret) {
 		dev_err(dev, "failed to get usb clock\n");
 		return ret;
@@ -393,11 +397,20 @@ static int musb_usb_remove(struct udevice *dev)
 
 static const struct mtk_musb_config mt8518_cfg = {
 	.config = &musb_config,
+	.phy_base = 0x11110800,
+};
+
+/* MT8590: controller at 0x11200000, PHY in USB_SIF at 0x11210800 */
+static const struct mtk_musb_config mt8590_cfg = {
+	.config = &musb_config,
+	.phy_base = 0x11210800,
 };
 
 static const struct udevice_id mtk_musb_ids[] = {
 	{ .compatible = "mediatek,mt8518-musb",
 	  .data = (ulong)&mt8518_cfg },
+	{ .compatible = "mediatek,mt8590-musb",
+	  .data = (ulong)&mt8590_cfg },
 	{ }
 };
 

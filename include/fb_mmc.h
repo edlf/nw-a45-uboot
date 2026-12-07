@@ -39,4 +39,18 @@ void fastboot_mmc_flash_write(const char *cmd, void *download_buffer,
  * @response: Pointer to fastboot response buffer
  */
 void fastboot_mmc_erase(const char *cmd, char *response);
+
+/**
+ * fastboot_mmc_read() - Read part of an eMMC partition for fastboot fetch
+ *
+ * @cmd: Named partition to read
+ * @buffer: Destination
+ * @offset: Byte offset in the partition, a multiple of the block size
+ * @size: Bytes to read, or 0 for the rest of the partition; updated
+ * @max: Size of @buffer
+ * @response: Pointer to fastboot response buffer, set on failure
+ * Return: 0 on success, or a negative error code
+ */
+int fastboot_mmc_read(const char *cmd, void *buffer, u64 offset, u32 *size,
+		      u32 max, char *response);
 #endif

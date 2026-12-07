@@ -10,6 +10,7 @@
  * Rob Herring <robh@kernel.org>
  */
 #include <config.h>
+#include <cpu_func.h>
 #include <env.h>
 #include <errno.h>
 #include <fastboot.h>
@@ -20,6 +21,9 @@
 #include <linux/usb/gadget.h>
 #include <linux/usb/composite.h>
 #include <linux/compiler.h>
+#include <linux/kernel.h>
+#include <linux/sizes.h>
+#include <asm/cache.h>
 #include <g_dnl.h>
 
 #define FASTBOOT_INTERFACE_CLASS	0xff
@@ -192,6 +196,9 @@ static struct usb_gadget_strings *fastboot_strings[] = {
 	NULL,
 };
 
+/* IN request buffer while a fetch sends from the fastboot buffer */
+static void *upload_req_buf;
+
 static void rx_handler_command(struct usb_ep *ep, struct usb_request *req);
 
 static void fastboot_complete(struct usb_ep *ep, struct usb_request *req)
@@ -287,6 +294,11 @@ static void fastboot_disable(struct usb_function *f)
 		f_fb->out_req = NULL;
 	}
 	if (f_fb->in_req) {
+		/* Disconnected during a fetch: the request has the data */
+		if (upload_req_buf) {
+			f_fb->in_req->buf = upload_req_buf;
+			upload_req_buf = NULL;
+		}
 		free(f_fb->in_req->buf);
 		usb_ep_free_request(f_fb->in_ep, f_fb->in_req);
 		f_fb->in_req = NULL;
@@ -497,6 +509,42 @@ static void do_bootm_on_complete(struct usb_ep *ep, struct usb_request *req)
 }
 #endif
 
+/*
+ * Fetch: the IN request sends straight from the fastboot buffer, in pieces
+ * of UPLOAD_CHUNK, then the final OKAY from its own buffer again.
+ */
+#define UPLOAD_CHUNK	SZ_1M
+
+static void tx_handler_upload(struct usb_ep *ep, struct usb_request *req)
+{
+	const void *data;
+	u32 len;
+
+	if (req->status) {
+		printf("fetch: transfer error %d\n", req->status);
+		while (fastboot_upload_next(UPLOAD_CHUNK, &len))
+			;
+	}
+
+	data = fastboot_upload_next(UPLOAD_CHUNK, &len);
+	if (data) {
+		/* PIO reads the CPU's view; DMA needs the data in memory */
+		flush_dcache_range(rounddown((ulong)data, ARCH_DMA_MINALIGN),
+				   roundup((ulong)data + len, ARCH_DMA_MINALIGN));
+		req->buf = (void *)data;
+		req->length = len;
+		if (!usb_ep_queue(ep, req, 0))
+			return;
+		while (fastboot_upload_next(UPLOAD_CHUNK, &len))
+			;
+	}
+
+	req->buf = upload_req_buf;
+	upload_req_buf = NULL;
+	req->complete = fastboot_complete;
+	fastboot_tx_write_str(req->status ? "FAILtransfer error" : "OKAY");
+}
+
 static int multiresponse_cmd = -1;
 static void multiresponse_on_complete(struct usb_ep *ep, struct usb_request *req)
 {
@@ -554,8 +602,14 @@ static void rx_handler_command(struct usb_ep *ep, struct usb_request *req)
 	}
 
 	if (!strncmp("DATA", response, 4)) {
-		req->complete = rx_handler_dl_image;
-		req->length = rx_bytes_expected(ep);
+		if (cmd == FASTBOOT_COMMAND_FETCH) {
+			/* Data goes to the host once DATA is sent */
+			upload_req_buf = fastboot_func->in_req->buf;
+			fastboot_func->in_req->complete = tx_handler_upload;
+		} else {
+			req->complete = rx_handler_dl_image;
+			req->length = rx_bytes_expected(ep);
+		}
 	}
 
 	if (!strncmp("OKAY", response, 4)) {

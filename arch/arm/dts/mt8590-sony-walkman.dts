@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Sony Walkman (MediaTek MT8590), U-Boot in place of LK.
+ *
+ * Minimal on purpose: the preloader has already set up clocks, pin
+ * muxing and DRAM, so only fixed clocks are described. Register bases
+ * come from the vendor 3.10 kernel (mach-mt8590/mt_reg_base.h).
+ */
+
+/dts-v1/;
+
+/ {
+	model = "Sony Walkman (MT8590)";
+	compatible = "sony,walkman-mt8590", "mediatek,mt8590";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc3;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x20000000>;
+	};
+
+	clk26m: oscillator-26m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <26000000>;
+		bootph-all;
+	};
+
+	system_clk: oscillator-13m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <13000000>;
+		bootph-all;
+	};
+
+	/* MSDC50 source as the vendor kernel sets it (MSDC50_CLKSRC_200MHZ) */
+	msdc3_src: msdc3-src {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <200000000>;
+	};
+
+	timer: timer@10008000 {
+		compatible = "mediatek,mt6577-timer";
+		reg = <0x10008000 0x80>;
+		clocks = <&system_clk>;
+		clock-names = "system-clk";
+		bootph-all;
+	};
+
+	/* UART1 in the vendor numbering; the preloader logs here */
+	uart0: serial@11002000 {
+		compatible = "mediatek,hsuart";
+		reg = <0x11002000 0x400>;
+		reg-shift = <2>;
+		clocks = <&clk26m>;
+		clock-names = "baud";
+		bootph-all;
+	};
+
+	/* MSDC3: the eMMC 5.0 host the vendor kernel uses for eMMC */
+	mmc3: mmc@112c0000 {
+		compatible = "mediatek,mt7623-mmc";
+		reg = <0x112c0000 0x1000>;
+		clocks = <&msdc3_src>, <&msdc3_src>;
+		clock-names = "source", "hclk";
+		bus-width = <8>;
+		/* low until the real source clock is confirmed */
+		max-frequency = <10000000>;
+		non-removable;
+		no-sd;
+		no-sdio;
+	};
+
+	/* USB device port; board/sony/walkman-mt8590/usb.c enables clocks */
+	usb0: usb@11200000 {
+		compatible = "mediatek,mt8590-musb";
+		reg = <0x11200000 0x1000>;
+		reg-names = "control";
+	};
+
+	/* HX8379C 480x800 on DSI; board/sony/walkman-mt8590/display.c */
+	display {
+		compatible = "sony,walkman-hx8379c-dsi";
+		bootph-all;
+	};
+};

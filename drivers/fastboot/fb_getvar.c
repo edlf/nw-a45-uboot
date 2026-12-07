@@ -53,6 +53,12 @@ static const struct {
 		.variable = "max-download-size",
 		.dispatch = getvar_downloadsize,
 		.list = true
+#if CONFIG_IS_ENABLED(FASTBOOT_CMD_FETCH)
+	}, {
+		.variable = "max-fetch-size",
+		.dispatch = getvar_downloadsize,
+		.list = true
+#endif
 	}, {
 		.variable = "serialno",
 		.dispatch = getvar_serialno,

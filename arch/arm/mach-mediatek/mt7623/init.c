@@ -14,7 +14,12 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
-struct boot_argument *preloader_param;
+/*
+ * Written by save_boot_params() before relocation: keep it out of .bss,
+ * which overlays .rel.dyn until relocation and is cleared afterwards.
+ */
+struct boot_argument *preloader_param __section(".data");
+u32 boot_cpu_regs[4] __section(".data");
 
 int dram_init(void)
 {

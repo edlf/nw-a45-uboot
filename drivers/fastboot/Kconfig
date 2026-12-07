@@ -323,6 +323,24 @@ config FASTBOOT_CMD_OEM_BOOTBUS
 	  Add support for the "oem bootbus" command from a client. This set
 	  the mmc boot configuration for the selecting eMMC device.
 
+config FASTBOOT_CMD_FETCH
+	bool "Enable the 'fetch' command"
+	depends on FASTBOOT_FLASH_MMC
+	help
+	  Add support for the "fetch" command, which sends a partition, or
+	  part of one, to the host ("fastboot fetch <partition> <file>").
+	  Up to the download buffer size is sent per command; the host splits
+	  larger partitions using the max-fetch-size variable. Refused on a
+	  locked device.
+
+config FASTBOOT_CMD_OEM_PARTITIONS
+	bool "Enable the 'oem partitions' command"
+	depends on FASTBOOT_FLASH_MMC
+	help
+	  Add support for the "oem partitions" command, which lists the
+	  partitions of the flash device as INFO lines: name, start and
+	  size in blocks. Boards can supply their own names.
+
 config FASTBOOT_OEM_RUN
 	bool "Enable the 'oem run' command"
 	help

@@ -1,0 +1,9 @@
+if TARGET_MT8590
+
+config WALKMAN_LK_SECTOR
+	hex "eMMC user-area sector of the LK (UBOOT) partition"
+	default 0x10900
+	help
+	  U-Boot replaces LK in this partition.
+
+endif
