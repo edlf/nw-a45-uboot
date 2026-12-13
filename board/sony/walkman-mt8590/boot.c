@@ -37,9 +37,15 @@ DECLARE_GLOBAL_DATA_PTR;
 
 #define MACH_TYPE_MT8590	8590
 
-/* The stock LK's addresses: the image header's, offset to DRAM */
+/* The stock LK's kernel address: the image header's, offset to DRAM */
 #define KERNEL_ADDR		0x80008000
-#define RAMDISK_ADDR		0x81000000
+/*
+ * Not LK's 0x81000000: a zImage of a mainline kernel decompresses past
+ * that (13 MiB) and moves itself above the result, over the ramdisk. Put
+ * it above the first 128 MiB, as Documentation/arch/arm/booting.rst
+ * advises, and below the logo and staging areas.
+ */
+#define RAMDISK_ADDR		0x88000000
 #define TAGS_ADDR		0x80000100
 /* Where the whole boot image is read first: clear of the fastboot buffer */
 #define STAGING_ADDR		0x90000000
