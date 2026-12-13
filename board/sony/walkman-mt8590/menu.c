@@ -12,6 +12,11 @@
  * on an NW-A45: channel 1 idles at 4095, Vol- pulls it to ~0 and Vol+ to
  * ~462. A level counts once two samples in a row agree.
  *
+ * ${walkman_start} picks what runs without a key held: "kernel" (default),
+ * "recovery" or "fastboot". With "fastboot" every start, a watchdog reset
+ * included, lands in fastboot, which leaves RAM consoles alone; leaving
+ * fastboot shows the menu.
+ *
  * The menu writes straight to the video console: stdout stays on the
  * serial port, so messages do not land on top of the menu.
  */
@@ -258,6 +263,18 @@ static void status(const char *msg)
 }
 
 /* quiet: nothing on the screen unless it fails (the normal boot) */
+/* Index in entries[] for ${walkman_start}: 0 (kernel) if unset or unknown */
+static int start_entry(void)
+{
+	const char *s = env_get("walkman_start");
+
+	if (s && !strcmp(s, "recovery"))
+		return 1;
+	if (s && !strcmp(s, "fastboot"))
+		return 2;
+	return 0;
+}
+
 static void run_entry(int sel, bool quiet)
 {
 	int ret;
@@ -308,14 +325,19 @@ static int do_walkmenu(struct cmd_tbl *cmdtp, int flag, int argc,
 	 * After a watchdog reset (a kernel crash) the menu stays: booting
 	 * again would overwrite the kernel's RAM console before it is fetched
 	 */
-	if (prev & WALKMAN_KEY_DOWN || walkman_lkdump_pending() ||
-	    (ba && !walkman_rebooted() &&
+	if (prev & WALKMAN_KEY_DOWN || walkman_lkdump_pending()) {
+		counting = false;
+	} else if (!strcmp(entries[start_entry()].cmd, "walkfastboot")) {
+		/* Development: straight to fastboot, menu when it ends */
+		run_entry(start_entry(), false);
+		counting = false;
+	} else if ((ba && !walkman_rebooted() &&
 	     (ba->boot_reason == BR_WDT ||
 	      ba->boot_reason == BR_WDT_BY_PASS_PWK))) {
 		counting = false;
 	} else if (env_get_yesno("walkman_menu") != 1) {
 		/* No Vol- held: straight to the kernel, menu on failure */
-		run_entry(0, true);
+		run_entry(start_entry(), true);
 		counting = false;
 	}
 
