@@ -43,11 +43,15 @@
 		bootph-all;
 	};
 
-	/* MSDC50 source as the vendor kernel sets it (MSDC50_CLKSRC_200MHZ) */
+	/*
+	 * MSDC30_3 source as the preloader leaves it: TOPCKGEN 0xe0 [10:8] = 5,
+	 * univpll2_d4 (104 MHz; read back from U-Boot). The kernels move it to
+	 * msdcpll_d2 (200 MHz) themselves; 104 MHz divides to exactly 52 MHz.
+	 */
 	msdc3_src: msdc3-src {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
-		clock-frequency = <200000000>;
+		clock-frequency = <104000000>;
 	};
 
 	timer: timer@10008000 {
@@ -75,8 +79,13 @@
 		clocks = <&msdc3_src>, <&msdc3_src>;
 		clock-names = "source", "hclk";
 		bus-width = <8>;
-		/* low until the real source clock is confirmed */
-		max-frequency = <10000000>;
+		/*
+		 * High speed SDR at 52 MHz, as the kernel's eMMC timing without
+		 * DDR. The card leaves HS_TIMING set; walkman_emmc_reset()
+		 * pulses RST_n before the hand-off, which clears it.
+		 */
+		max-frequency = <52000000>;
+		cap-mmc-highspeed;
 		non-removable;
 		no-sd;
 		no-sdio;
