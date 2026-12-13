@@ -4,7 +4,8 @@
  * does.
  *
  * BOOTIMG and RECOVERY hold Android v0 boot images whose kernel and
- * ramdisk each start with a 512-byte MediaTek header. The kernel is an ATAG
+ * ramdisk each start with a 512-byte MediaTek header; a bare zImage (DTB
+ * appended or not) written to the partition boots too, without a ramdisk. The kernel is an ATAG
  * kernel (machine 8590): it needs ATAG_MEM (it reserves its frame buffer
  * from the last bank), takes the boot mode from ATAG_BOOT and appends
  * the ATAG_CMDLINE arguments to its built-in command line. The display
@@ -59,6 +60,13 @@ DECLARE_GLOBAL_DATA_PTR;
 
 #define MTK_HDR_MAGIC		0x58881688
 #define MTK_HDR_SIZE		512
+
+/* ARM zImage header words (arch/arm/boot/compressed/head.S) */
+#define ZIMAGE_MAGIC_OFF	0x24
+#define ZIMAGE_START_OFF	0x28
+#define ZIMAGE_END_OFF		0x2c
+#define ZIMAGE_MAGIC		0x016f2818
+#define ZIMAGE_FDT_MAGIC	0xd00dfeed
 
 /* MediaTek tags (vendor arch/arm/include/asm/setup.h, mt_devinfo.h) */
 #define ATAG_BOOT		0x41000802
@@ -431,18 +439,123 @@ bad:
 	return 0;
 }
 
+/* What a loader found in the partition, still in the staging buffer */
+struct boot_payload {
+	const u8 *kernel;
+	u32 ksize;
+	const u8 *ramdisk;
+	u32 rsize;
+	const char *cmdline;	/* the image's own arguments */
+};
+
+static int read_staging(struct blk_desc *desc, const struct walkman_part *p,
+			u32 bytes)
+{
+	u32 sectors = DIV_ROUND_UP(bytes, 512);
+
+	if (bytes > STAGING_MAX || sectors > p->size) {
+		printf("boot: image too large (%u bytes)\n", bytes);
+		return -EFBIG;
+	}
+	if (blk_dread(desc, p->start, sectors, (void *)STAGING_ADDR) != sectors) {
+		printf("boot: read failed\n");
+		return -EIO;
+	}
+	return 0;
+}
+
+/* An Android v0 boot image, kernel and ramdisk maybe behind MediaTek headers */
+static int load_android(struct blk_desc *desc, const struct walkman_part *p,
+			struct boot_payload *bp)
+{
+	struct andr_boot_img_hdr_v0 *hdr = (void *)STAGING_ADDR;
+	u32 page;
+	int ret;
+
+	page = hdr->page_size;
+	if (page < 512 || page > SZ_64K || (page & (page - 1))) {
+		printf("boot: bad page size %u\n", page);
+		return -EINVAL;
+	}
+	printf("boot: %s kernel %u, ramdisk %u bytes\n", p->name,
+	       hdr->kernel_size, hdr->ramdisk_size);
+	ret = read_staging(desc, p, page + ALIGN(hdr->kernel_size, page) +
+				    ALIGN(hdr->ramdisk_size, page));
+	if (ret)
+		return ret;
+
+	bp->kernel = (const u8 *)hdr + page;
+	bp->ramdisk = bp->kernel + ALIGN(hdr->kernel_size, page);
+	bp->ksize = mtk_payload(&bp->kernel, hdr->kernel_size);
+	bp->rsize = mtk_payload(&bp->ramdisk, hdr->ramdisk_size);
+	hdr->cmdline[ANDR_BOOT_ARGS_SIZE - 1] = '\0';
+	bp->cmdline = (const char *)hdr->cmdline;
+	return 0;
+}
+
+/*
+ * A bare zImage written to the partition (maybe behind a MediaTek header),
+ * with or without a DTB appended: its size comes from the zImage header,
+ * an FDT right after it is taken along. No ramdisk; the command line is
+ * the board's plus ${bootargs}, so give root= there.
+ */
+static int load_zimage(struct blk_desc *desc, const struct walkman_part *p,
+		       struct boot_payload *bp)
+{
+	const u8 *buf = (const u8 *)STAGING_ADDR;
+	u32 off = 0, zsize, dtsize = 0;
+	const u8 *z;
+	int ret;
+
+	if (get_unaligned_le32(buf) == MTK_HDR_MAGIC)
+		off = MTK_HDR_SIZE;
+	z = buf + off;
+	if (get_unaligned_le32(z + ZIMAGE_MAGIC_OFF) != ZIMAGE_MAGIC)
+		return -ENOENT;
+	zsize = get_unaligned_le32(z + ZIMAGE_END_OFF) -
+		get_unaligned_le32(z + ZIMAGE_START_OFF);
+	if (zsize < ZIMAGE_END_OFF + 4 || zsize > STAGING_MAX) {
+		printf("boot: bad zImage size %u\n", zsize);
+		return -EINVAL;
+	}
+
+	/* The zImage and the header of a DTB that may follow it */
+	ret = read_staging(desc, p, min(off + zsize + 8, p->size * 512));
+	if (ret)
+		return ret;
+	if (off + zsize + 8 <= p->size * 512 &&
+	    get_unaligned_be32(z + zsize) == ZIMAGE_FDT_MAGIC) {
+		dtsize = get_unaligned_be32(z + zsize + 4);
+		if (dtsize < 8 || dtsize > SZ_1M) {
+			printf("boot: bad appended DTB size %u\n", dtsize);
+			return -EINVAL;
+		}
+		ret = read_staging(desc, p, off + zsize + dtsize);
+		if (ret)
+			return ret;
+	}
+	printf("boot: %s zImage %u bytes, %s\n", p->name, zsize,
+	       dtsize ? "DTB appended" : "no DTB appended");
+
+	bp->kernel = z;
+	bp->ksize = zsize + dtsize;
+	bp->ramdisk = NULL;
+	bp->rsize = 0;
+	bp->cmdline = "";
+	return 0;
+}
+
 int walkman_boot_kernel(const char *name)
 {
 	const struct walkman_part *p = walkman_part_find(name);
-	struct andr_boot_img_hdr_v0 *hdr = (void *)STAGING_ADDR;
-	const u8 *kernel, *ramdisk;
-	u32 page, ksize, rsize, total, sectors;
+	struct boot_payload bp;
 	struct blk_desc *desc;
 	struct nvp_info nvp;
 	bool recovery, display_off;
 	char *cmdline;
 	struct tag *tags;
 	void (*entry)(int zero, int arch, struct tag *params);
+	int ret;
 
 	if (!p) {
 		printf("boot: no partition %s\n", name);
@@ -453,51 +566,41 @@ int walkman_boot_kernel(const char *name)
 	if (!desc)
 		return -ENODEV;
 
-	if (blk_dread(desc, p->start, 4, hdr) != 4 ||
-	    memcmp(hdr->magic, ANDR_BOOT_MAGIC, ANDR_BOOT_MAGIC_SIZE)) {
-		printf("boot: %s is not an Android boot image\n", p->name);
-		return -EINVAL;
-	}
-	page = hdr->page_size;
-	if (page < 512 || page > SZ_64K || (page & (page - 1))) {
-		printf("boot: bad page size %u\n", page);
-		return -EINVAL;
-	}
-	total = page + ALIGN(hdr->kernel_size, page) +
-		ALIGN(hdr->ramdisk_size, page);
-	sectors = DIV_ROUND_UP(total, 512);
-	if (total > STAGING_MAX || sectors > p->size) {
-		printf("boot: image too large (%u bytes)\n", total);
-		return -EFBIG;
-	}
-	printf("boot: %s kernel %u, ramdisk %u bytes\n", p->name,
-	       hdr->kernel_size, hdr->ramdisk_size);
-	if (blk_dread(desc, p->start, sectors, hdr) != sectors) {
+	if (blk_dread(desc, p->start, 4, (void *)STAGING_ADDR) != 4) {
 		printf("boot: read failed\n");
 		return -EIO;
 	}
+	if (!memcmp((void *)STAGING_ADDR, ANDR_BOOT_MAGIC, ANDR_BOOT_MAGIC_SIZE))
+		ret = load_android(desc, p, &bp);
+	else
+		ret = load_zimage(desc, p, &bp);
+	if (ret == -ENOENT)
+		printf("boot: %s holds neither an Android boot image nor a zImage\n",
+		       p->name);
+	if (ret)
+		return ret;
 
-	kernel = (const u8 *)hdr + page;
-	ramdisk = kernel + ALIGN(hdr->kernel_size, page);
-	ksize = mtk_payload(&kernel, hdr->kernel_size);
-	rsize = mtk_payload(&ramdisk, hdr->ramdisk_size);
-
-	memmove((void *)KERNEL_ADDR, kernel, ksize);
-	memmove((void *)RAMDISK_ADDR, ramdisk, rsize);
+	/* Copied below U-Boot, which runs at CONFIG_TEXT_BASE */
+	if (KERNEL_ADDR + bp.ksize > CONFIG_TEXT_BASE) {
+		printf("boot: kernel too large (%u bytes)\n", bp.ksize);
+		return -EFBIG;
+	}
+	memmove((void *)KERNEL_ADDR, bp.kernel, bp.ksize);
+	if (bp.rsize)
+		memmove((void *)RAMDISK_ADDR, bp.ramdisk, bp.rsize);
 
 	cmdline = malloc(COMMAND_LINE_SIZE);
 	if (!cmdline)
 		return -ENOMEM;
-	hdr->cmdline[ANDR_BOOT_ARGS_SIZE - 1] = '\0';
 	nvp_read(desc, &nvp);
-	make_cmdline(cmdline, COMMAND_LINE_SIZE, recovery, hdr->cmdline, &nvp);
+	make_cmdline(cmdline, COMMAND_LINE_SIZE, recovery, bp.cmdline, &nvp);
 	display_off = env_get_yesno("walkman_display_off") == 1;
-	tags = setup_tags(cmdline, RAMDISK_ADDR, rsize,
+	tags = setup_tags(cmdline, RAMDISK_ADDR, bp.rsize,
 			  recovery ? RECOVERY_BOOT : NORMAL_BOOT,
 			  !display_off && walkman_display_is_on());
 
 	printf("boot: zImage %u bytes at 0x%x, ramdisk %u at 0x%x, %u MiB\n",
-	       ksize, KERNEL_ADDR, rsize, RAMDISK_ADDR, dram_size() >> 20);
+	       bp.ksize, KERNEL_ADDR, bp.rsize, RAMDISK_ADDR, dram_size() >> 20);
 	printf("boot: %s\n", cmdline);
 	printf("boot: starting kernel\n");
 
@@ -530,7 +633,7 @@ static int do_bootwalkman(struct cmd_tbl *cmdtp, int flag, int argc,
 }
 
 U_BOOT_CMD(bootwalkman, 2, 0, do_bootwalkman,
-	   "start the vendor kernel from a boot image partition",
+	   "start a kernel from a boot image or bare zImage partition",
 	   "[bootimg|recovery] - default bootimg; ${bootargs} is appended,\n"
 	   "    icx sysinfo/modelid come from the NVP partition;\n"
 	   "    ${walkman_sysinfo} / ${walkman_modelid} override them");
