@@ -45,13 +45,21 @@
 
 	/*
 	 * MSDC30_3 source as the preloader leaves it: TOPCKGEN 0xe0 [10:8] = 5,
-	 * univpll2_d4 (104 MHz; read back from U-Boot). The kernels move it to
-	 * msdcpll_d2 (200 MHz) themselves; 104 MHz divides to exactly 52 MHz.
+	 * which on this mux is MSDCPLL / 2 = 200 MHz (vendor MT_MUX_MSDC30_3;
+	 * the generic MSDC parent table calls input 5 univpll2_d4, 104 MHz, and
+	 * then the eMMC ran at 100 MHz). 200 MHz divides to 50 MHz for HS.
 	 */
 	msdc3_src: msdc3-src {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
-		clock-frequency = <104000000>;
+		clock-frequency = <200000000>;
+	};
+
+	/* eMMC bus clock as the preloader leaves it: 0xa0 [25:24] = 2, 182 MHz */
+	msdc3_hclk: msdc3-hclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <182000000>;
 	};
 
 	timer: timer@10008000 {
@@ -76,11 +84,11 @@
 	mmc3: mmc@112c0000 {
 		compatible = "mediatek,mt7623-mmc";
 		reg = <0x112c0000 0x1000>;
-		clocks = <&msdc3_src>, <&msdc3_src>;
+		clocks = <&msdc3_src>, <&msdc3_hclk>;
 		clock-names = "source", "hclk";
 		bus-width = <8>;
 		/*
-		 * High speed SDR at 52 MHz, as the kernel's eMMC timing without
+		 * High speed SDR at 50 MHz, as the kernel's eMMC timing without
 		 * DDR. The card leaves HS_TIMING set; walkman_emmc_reset()
 		 * pulses RST_n before the hand-off, which clears it.
 		 */
